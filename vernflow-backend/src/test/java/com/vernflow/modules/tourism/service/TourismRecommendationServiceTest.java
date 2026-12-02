@@ -8,6 +8,7 @@ import com.vernflow.modules.tourism.domain.TourismPlace;
 import com.vernflow.modules.tourism.domain.TourismResource;
 import com.vernflow.modules.tourism.dto.TourismRecommendationRequest;
 import com.vernflow.modules.tourism.dto.TourismRecommendationResponse;
+import com.vernflow.modules.tourism.dto.TouristProfileResponse;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -29,13 +30,72 @@ class TourismRecommendationServiceTest {
     private final OpenClawSessionContextService sessionContextService = mock(OpenClawSessionContextService.class);
     private final OpenClawGatewayClient gatewayClient = mock(OpenClawGatewayClient.class);
     private final DynamicTourismCatalogService catalogService = mock(DynamicTourismCatalogService.class);
+    private final TouristProfileService touristProfileService = mock(TouristProfileService.class);
     private final TourismRecommendationService service = new TourismRecommendationService(
             properties(),
             sessionContextService,
             gatewayClient,
             catalogService,
+            touristProfileService,
             new ObjectMapper()
     );
+
+    @org.junit.jupiter.api.BeforeEach
+    void stubEmptyProfile() {
+        when(touristProfileService.profile(org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(TouristProfileResponse.empty(7L));
+    }
+
+    @Test
+    void shouldReflectLongTermProfileInLocalRanking() {
+        when(catalogService.resourcesFor("杭州")).thenReturn(resources());
+        when(sessionContextService.bind(eq(7L), eq(null), eq(false), eq(List.of())))
+                .thenReturn(new OpenClawSessionContextService.BoundSession(
+                        "verntrip:recommendation-profile",
+                        LocalDateTime.now().plusMinutes(30)
+                ));
+        when(touristProfileService.profile(7L)).thenReturn(new TouristProfileResponse(
+                7L,
+                List.of(),
+                List.of("苏州"),
+                List.of(new TouristProfileResponse.TagWeight("亲子", 2.0, 3)),
+                "舒适型",
+                "舒缓慢游",
+                "亲子出行",
+                2,
+                "偏好亲子"
+        ));
+        when(gatewayClient.createResponse(eq("verntrip:recommendation-profile"), anyString(), anyString()))
+                .thenThrow(new RuntimeException("gateway down"));
+
+        TourismRecommendationResponse result = service.recommend(7L, request());
+
+        assertThat(result.engine()).isEqualTo("local-fallback");
+        assertThat(result.recommendations()).isNotEmpty();
+        assertThat(result.recommendations()).allSatisfy(item ->
+                assertThat(item.reason()).startsWith("你偏好亲子"));
+    }
+
+    @Test
+    void shouldDownweightVisitedCityAndSaySo() {
+        when(catalogService.resourcesFor("杭州")).thenReturn(resources());
+        when(sessionContextService.bind(eq(7L), eq(null), eq(false), eq(List.of())))
+                .thenReturn(new OpenClawSessionContextService.BoundSession(
+                        "verntrip:recommendation-visited",
+                        LocalDateTime.now().plusMinutes(30)
+                ));
+        when(touristProfileService.profile(7L)).thenReturn(new TouristProfileResponse(
+                7L, List.of(), List.of("杭州"), List.of(), "", "", "", 1, "已去过杭州"
+        ));
+        when(gatewayClient.createResponse(eq("verntrip:recommendation-visited"), anyString(), anyString()))
+                .thenThrow(new RuntimeException("gateway down"));
+
+        TourismRecommendationResponse result = service.recommend(7L, request());
+
+        assertThat(result.recommendations()).isNotEmpty();
+        assertThat(result.recommendations()).allSatisfy(item ->
+                assertThat(item.caution()).contains("已去过"));
+    }
 
     @Test
     void shouldUseOnlyTrustedCandidateIdsAndFillMissingSlotsLocally() {

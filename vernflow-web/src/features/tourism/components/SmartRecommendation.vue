@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { drawTravelFortune, getFortuneProfile, saveFortuneProfile, saveTravelPlan } from '@/lib/travelApi'
+import { drawTravelFortune, getFortuneProfile, getTouristProfile, saveFortuneProfile, saveTravelPlan } from '@/lib/travelApi'
 import { useTravelPlanning } from '@/composables/useTravelPlanning'
 import { buildFortunePlanRequest, fortunePlanError, fortuneProfileError, interestOptions, splitCities, localDate } from '../data/fortunePlanning'
 import FortuneStick from './FortuneStick.vue'
@@ -12,6 +12,7 @@ const interests = ref([])
 const visitedCitiesText = ref('')
 const customInterest = ref('')
 const savedDestinations = ref([])
+const derivedProfile = ref(null)
 const profileLoading = ref(true)
 const profileSaving = ref(false)
 const profileError = ref('')
@@ -73,6 +74,12 @@ async function loadProfile() {
     visitedCitiesText.value = (profile.visitedCities ?? []).join('、')
     savedDestinations.value = profile.savedDestinations ?? []
     preferencesOpen.value = !interests.value.length
+    try {
+      const derived = await getTouristProfile()
+      if (!disposed) derivedProfile.value = derived?.planCount > 0 || derived?.summary ? derived : null
+    } catch {
+      if (!disposed) derivedProfile.value = null
+    }
   } catch (error) {
     if (!disposed) profileError.value = error.message || '旅行偏好读取失败。'
   } finally {
@@ -237,6 +244,7 @@ onMounted(loadProfile)
       <div class="interest-picker"><span>喜欢怎样的旅行</span><div class="interest-chips"><button v-for="interest in visibleInterests" :key="interest" type="button" :class="{ selected: interests.includes(interest) }" :aria-pressed="interests.includes(interest)" @click="toggleInterest(interest)">{{ interest }}</button></div><div class="custom-interest"><input v-model="customInterest" maxlength="30" placeholder="自定义兴趣" aria-label="自定义兴趣" @keydown.enter.prevent="addInterest" /><button type="button" :disabled="!customInterest.trim() || interests.length >= 12" @click="addInterest">添加</button></div></div>
       <div class="visited-picker"><label for="visited-cities">去过的城市</label><input id="visited-cities" v-model="visitedCitiesText" placeholder="例如：杭州、上海，用顿号分隔" maxlength="1600" /><label class="explore-new"><input v-model="exploreNew" type="checkbox" />优先探索新地方</label><button class="save-preferences" type="button" @click="keepPreferences">{{ profileSaving ? '保存中…' : profileSaved ? '已保存' : '保存偏好' }}</button></div>
       <p v-if="savedDestinations.length" class="saved-intentions">参考收藏意向：{{ savedDestinations.join('、') }}</p>
+      <p v-if="derivedProfile?.summary" class="derived-profile"><span>系统已了解你</span>{{ derivedProfile.summary }}<em v-if="derivedProfile.planCount">（基于 {{ derivedProfile.planCount }} 份历史行程）</em></p>
     </fieldset>
 
     <fieldset class="fortune-controls" :disabled="isBusy" aria-label="旅行条件">
@@ -338,6 +346,9 @@ onMounted(loadProfile)
 .explore-new { display: flex; align-items: center; gap: 5px; margin-right: auto; font-size: 11px; }
 .explore-new input { accent-color: #315b5a; }
 .saved-intentions { grid-column: 1 / -1; margin: 0; color: #7b7e70; font-size: 10px; }
+.derived-profile { grid-column: 1 / -1; margin: 0; padding: 6px 10px; border-left: 2px solid #7c9a72; background: rgba(124, 154, 114, 0.08); color: #4d5a46; font-size: 11px; line-height: 1.6; }
+.derived-profile span { margin-right: 6px; color: #2f4f3a; font-weight: 600; }
+.derived-profile em { font-style: normal; color: #8a9286; }
 .fortune-preferences:disabled, .fortune-preferences button:disabled { opacity: .6; }
 .fortune-preferences button:focus-visible, .fortune-preferences input:focus-visible { outline: 2px solid #a6533f; outline-offset: 2px; }
 .fortune-controls { display: flex; min-width: 0; min-height: 38px; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 7px 10px; border: 1px solid rgba(49,91,90,.12); background: rgba(255,252,245,.58); }

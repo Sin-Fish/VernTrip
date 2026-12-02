@@ -59,6 +59,7 @@ public class TravelPlanningService {
     private final OpenClawProperties openClawProperties;
     private final DynamicTourismCatalogService dynamicTourismCatalogService;
     private final VideoGenerationService videoGenerationService;
+    private final TouristProfileService touristProfileService;
 
     public TravelPlanningService(
             UserAuthService userAuthService,
@@ -71,7 +72,8 @@ public class TravelPlanningService {
             OpenClawItineraryService openClawItineraryService,
             OpenClawProperties openClawProperties,
             DynamicTourismCatalogService dynamicTourismCatalogService,
-            VideoGenerationService videoGenerationService
+            VideoGenerationService videoGenerationService,
+            TouristProfileService touristProfileService
     ) {
         this.userAuthService = userAuthService;
         this.tourismResourceRepository = tourismResourceRepository;
@@ -84,6 +86,7 @@ public class TravelPlanningService {
         this.openClawProperties = openClawProperties;
         this.dynamicTourismCatalogService = dynamicTourismCatalogService;
         this.videoGenerationService = videoGenerationService;
+        this.touristProfileService = touristProfileService;
     }
 
     @Transactional
@@ -451,7 +454,7 @@ public class TravelPlanningService {
         Map<String, TourismResource> resourcesByName = resources.stream()
                 .collect(Collectors.toMap(TourismResource::getName, Function.identity()));
         OpenClawItineraryService.AgentItinerary agentItinerary = openClawItineraryService
-                .generate(request.getUserId(), request, resources)
+                .generate(request.getUserId(), request, resources, touristProfileService.summary(request.getUserId()))
                 .orElse(null);
         List<PlannedStop> stops = agentItinerary == null
                 ? plannedStops(request, resources)

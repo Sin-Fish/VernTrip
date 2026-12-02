@@ -9,9 +9,11 @@ import com.vernflow.modules.tourism.dto.TravelConversationResponse;
 import com.vernflow.modules.tourism.dto.TravelPlanAdjustRequest;
 import com.vernflow.modules.tourism.dto.TravelPlanCreateRequest;
 import com.vernflow.modules.tourism.dto.TravelPlanResponse;
+import com.vernflow.modules.tourism.dto.TouristProfileResponse;
 import com.vernflow.modules.tourism.service.TravelPlanningService;
 import com.vernflow.modules.tourism.service.TravelConversationService;
 import com.vernflow.modules.tourism.service.TourismRecommendationService;
+import com.vernflow.modules.tourism.service.TouristProfileService;
 import com.vernflow.modules.tourism.service.TravelFortuneService;
 import com.vernflow.modules.tourism.dto.FortuneDrawRequest;
 import com.vernflow.modules.tourism.dto.FortuneDrawResponse;
@@ -42,12 +44,14 @@ public class TourismController {
     private final TourismRecommendationService tourismRecommendationService;
     private final UserAuthService userAuthService;
     private final TravelFortuneService travelFortuneService;
+    private final TouristProfileService touristProfileService;
 
     public TourismController(
             TravelPlanningService travelPlanningService,
             TravelConversationService travelConversationService,
             TourismRecommendationService tourismRecommendationService,
             TravelFortuneService travelFortuneService,
+            TouristProfileService touristProfileService,
             UserAuthService userAuthService
     ) {
         this.travelPlanningService = travelPlanningService;
@@ -55,6 +59,13 @@ public class TourismController {
         this.tourismRecommendationService = tourismRecommendationService;
         this.userAuthService = userAuthService;
         this.travelFortuneService = travelFortuneService;
+        this.touristProfileService = touristProfileService;
+    }
+
+    /** 游客画像：显式偏好 + 历史方案聚合，只返回标签级信息。 */
+    @GetMapping("/profile")
+    public ApiResponse<TouristProfileResponse> touristProfile(HttpServletRequest request) {
+        return ApiResponse.success(touristProfileService.profile(userAuthService.currentUserId(request)));
     }
 
     @GetMapping("/fortune/profile")

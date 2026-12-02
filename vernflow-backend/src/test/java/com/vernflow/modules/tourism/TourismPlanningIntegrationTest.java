@@ -82,6 +82,17 @@ class TourismPlanningIntegrationTest {
     }
 
     @Test
+    void shouldExposeAggregatedTouristProfile() throws Exception {
+        mockMvc.perform(get("/api/tourism/profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.interests").isArray())
+                .andExpect(jsonPath("$.data.visitedCities").isArray())
+                .andExpect(jsonPath("$.data.topTags").isArray())
+                .andExpect(jsonPath("$.data.planCount").isNumber())
+                .andExpect(jsonPath("$.data.summary").exists());
+    }
+
+    @Test
     void shouldRejectFortuneWithoutInterestsOrWithPastDate() throws Exception {
         mockMvc.perform(post("/api/tourism/fortune").contentType(MediaType.APPLICATION_JSON).content("""
                 {"preferences":{"interests":[],"visitedCities":[]},"date":"2000-01-01","days":2,

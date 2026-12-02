@@ -61,6 +61,10 @@ export function getFortuneProfile() {
   return userRequest("/api/tourism/fortune/profile");
 }
 
+export function getTouristProfile() {
+  return userRequest("/api/tourism/profile");
+}
+
 export function saveFortuneProfile(preferences) {
   return userRequest("/api/tourism/fortune/profile", jsonRequest("PUT", preferences));
 }

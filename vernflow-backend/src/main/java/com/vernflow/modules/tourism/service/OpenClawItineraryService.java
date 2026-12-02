@@ -94,6 +94,15 @@ public class OpenClawItineraryService {
             TripRequest request,
             List<TourismResource> availableResources
     ) {
+        return generate(userId, request, availableResources, "");
+    }
+
+    public Optional<AgentItinerary> generate(
+            Long userId,
+            TripRequest request,
+            List<TourismResource> availableResources,
+            String touristProfile
+    ) {
         if (!openClawProperties.primaryEnabled() || availableResources.isEmpty()) {
             return Optional.empty();
         }
@@ -105,7 +114,7 @@ public class OpenClawItineraryService {
                     false,
                     List.of()
             );
-            String prompt = buildPrompt(request);
+            String prompt = buildPrompt(request, touristProfile);
             for (int attempt = 1; attempt <= 2; attempt++) {
                 OpenClawGatewayClient.ShadowResponse response = gatewayClient.createResponse(
                         session.sessionKey(),
@@ -232,7 +241,11 @@ public class OpenClawItineraryService {
                 """.formatted(validationCode, previousResponse);
     }
 
-    private String buildPrompt(TripRequest request) {
+    private String buildPrompt(TripRequest request, String touristProfile) {
+        String profileBlock = StringUtils.hasText(touristProfile)
+                ? "\n游客长期画像：%s\n（画像仅用于取舍与避让，与本次要求冲突时以本次要求为准，不得虚构用户经历。）"
+                        .formatted(touristProfile.trim())
+                : "";
         return """
                 请为以下游客生成结构化行程：
                 目的地：%s
@@ -243,7 +256,7 @@ public class OpenClawItineraryService {
                 总预算：%s 元
                 行程节奏：%s
                 兴趣：%s
-                补充要求：%s
+                补充要求：%s%s
                 请先读取目的地资源目录，再输出严格 JSON。
                 """.formatted(
                 request.getDestination(),
@@ -254,7 +267,8 @@ public class OpenClawItineraryService {
                 request.getBudget().stripTrailingZeros().toPlainString(),
                 request.getPace(),
                 request.getInterestsJson(),
-                textOrNone(request.getNotes())
+                textOrNone(request.getNotes()),
+                profileBlock
         );
     }
 
