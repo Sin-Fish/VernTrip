@@ -7,6 +7,7 @@ import { useVideoTaskPolling } from '@/composables/useVideoTaskPolling'
 import AttractionRanking from './AttractionRanking.vue'
 import AttractionVideoModal from './AttractionVideoModal.vue'
 import SmartRecommendation from './SmartRecommendation.vue'
+import PreferenceRecommendation from './PreferenceRecommendation.vue'
 import { discoveryViews } from '../data/attractionShowcase'
 
 const router = useRouter()
@@ -251,9 +252,10 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <SmartRecommendation
-      v-if="activeView === 'recommendation'"
-    />
+    <template v-if="activeView === 'recommendation'">
+      <SmartRecommendation />
+      <PreferenceRecommendation :city="city" :resources="resources" />
+    </template>
 
     <div v-else-if="loading" class="inspiration-state">
       <i></i>
