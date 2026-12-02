@@ -157,7 +157,8 @@ public class TourismRecommendationService {
         }
 
         Affinity affinity = affinity(resource, profile, text);
-        score += affinity.boost();
+        // 规则基础分先封顶，画像加减项再叠加，避免高分饱和后看不到画像带来的差异
+        score = Math.min(92, score) + affinity.boost();
 
         String reason = !matches.isEmpty()
                 ? "偏好命中：" + String.join("、", matches)
@@ -167,24 +168,31 @@ public class TourismRecommendationService {
         if (affinity.matchedTag() != null) {
             reason = "你偏好" + affinity.matchedTag() + "；" + reason;
         }
-        String caution = affinity.visited()
-                ? "你已去过此地，可优先安排新内容"
+        String caution = affinity.visitedResource()
+                ? "你之前的行程安排过这里，可优先换新内容"
                 : caution(resource, comfortablePrice);
-        return new RankedCandidate(resource, Math.max(60, Math.min(98, score)), trimReason(reason), caution);
+        // 排序使用原始分，展示分在 toItem 里统一裁剪，避免高分饱和后抹平画像带来的差异
+        return new RankedCandidate(resource, score, trimReason(reason), caution);
     }
 
-    /** 画像对单个候选资源的影响：命中长期偏好加分，已去过的城市降权。 */
+    /** 画像对单个候选资源的影响：命中长期偏好加分，去过的地方降权。 */
     private Affinity affinity(TourismResource resource, TouristProfileResponse profile, String searchableText) {
         String matchedTag = profile.topTags().stream()
                 .map(TouristProfileResponse.TagWeight::tag)
                 .filter(searchableText::contains)
                 .findFirst()
                 .orElse(null);
-        boolean visited = profile.visitedCities().stream()
+        boolean visitedResource = profile.visitedResourceIds().contains(resource.getId());
+        boolean visitedCity = profile.visitedCities().stream()
                 .map(TourismRecommendationService::cityKey)
                 .anyMatch(city -> city.equals(cityKey(resource.getCity())));
-        int boost = (matchedTag == null ? 0 : 4) + (visited ? -4 : 0);
-        return new Affinity(matchedTag, visited, boost);
+        int boost = matchedTag == null ? 0 : 4;
+        if (visitedResource) {
+            boost -= 4;
+        } else if (visitedCity) {
+            boost -= 2;
+        }
+        return new Affinity(matchedTag, visitedResource, visitedCity, boost);
     }
 
     private static String cityKey(String city) {
@@ -312,7 +320,7 @@ public class TourismRecommendationService {
             int score = item.path("matchScore").asInt(trusted.score());
             recommendations.add(new TourismRecommendationResponse.RecommendationItem(
                     resourceId,
-                    Math.max(60, Math.min(98, score)),
+                    clampScore(score),
                     reason,
                     cleanText(item.path("caution").asText(), 60)
             ));
@@ -346,10 +354,14 @@ public class TourismRecommendationService {
     private TourismRecommendationResponse.RecommendationItem toItem(RankedCandidate candidate) {
         return new TourismRecommendationResponse.RecommendationItem(
                 candidate.resource().getId(),
-                candidate.score(),
+                clampScore(candidate.score()),
                 candidate.reason(),
                 candidate.caution()
         );
+    }
+
+    private static int clampScore(int score) {
+        return Math.max(60, Math.min(98, score));
     }
 
     private String extractJson(String responseText) throws JsonProcessingException {
@@ -399,7 +411,8 @@ public class TourismRecommendationService {
 
     private record Affinity(
             String matchedTag,
-            boolean visited,
+            boolean visitedResource,
+            boolean visitedCity,
             int boost
     ) {
     }

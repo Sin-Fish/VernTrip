@@ -58,6 +58,7 @@ class TourismRecommendationServiceTest {
                 7L,
                 List.of(),
                 List.of("苏州"),
+                List.of(),
                 List.of(new TouristProfileResponse.TagWeight("亲子", 2.0, 3)),
                 "舒适型",
                 "舒缓慢游",
@@ -77,7 +78,7 @@ class TourismRecommendationServiceTest {
     }
 
     @Test
-    void shouldDownweightVisitedCityAndSaySo() {
+    void shouldFlagOnlyResourcesUserActuallyVisited() {
         when(catalogService.resourcesFor("杭州")).thenReturn(resources());
         when(sessionContextService.bind(eq(7L), eq(null), eq(false), eq(List.of())))
                 .thenReturn(new OpenClawSessionContextService.BoundSession(
@@ -85,7 +86,7 @@ class TourismRecommendationServiceTest {
                         LocalDateTime.now().plusMinutes(30)
                 ));
         when(touristProfileService.profile(7L)).thenReturn(new TouristProfileResponse(
-                7L, List.of(), List.of("杭州"), List.of(), "", "", "", 1, "已去过杭州"
+                7L, List.of(), List.of("杭州"), List.of(1L), List.of(), "", "", "", 1, "已去过杭州"
         ));
         when(gatewayClient.createResponse(eq("verntrip:recommendation-visited"), anyString(), anyString()))
                 .thenThrow(new RuntimeException("gateway down"));
@@ -93,8 +94,12 @@ class TourismRecommendationServiceTest {
         TourismRecommendationResponse result = service.recommend(7L, request());
 
         assertThat(result.recommendations()).isNotEmpty();
-        assertThat(result.recommendations()).allSatisfy(item ->
-                assertThat(item.caution()).contains("已去过"));
+        assertThat(result.recommendations())
+                .filteredOn(item -> item.resourceId().equals(1L))
+                .allSatisfy(item -> assertThat(item.caution()).contains("安排过这里"));
+        assertThat(result.recommendations())
+                .filteredOn(item -> !item.resourceId().equals(1L))
+                .allSatisfy(item -> assertThat(item.caution()).doesNotContain("安排过这里"));
     }
 
     @Test

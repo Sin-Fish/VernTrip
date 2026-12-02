@@ -51,6 +51,7 @@ public class TouristProfileService {
     private static final int VISITED_CITY_LIMIT = 6;
     private static final double STRONG_ADOPTED_WEIGHT = 1.0;
     private static final double SAVED_WEIGHT = 0.8;
+    private static final int VISITED_RESOURCE_LIMIT = 80;
 
     private final TravelPreferenceRepository preferenceRepository;
     private final TravelPlanRepository planRepository;
@@ -85,7 +86,8 @@ public class TouristProfileService {
         List<TravelPlan> plans = recentPlans(userId);
         Map<Long, TripRequest> requests = requestsOf(plans);
         List<String> visitedCities = visitedCities(userId, saved, requests);
-        List<TouristProfileResponse.TagWeight> topTags = topTags(plans);
+        History history = history(plans);
+        List<TouristProfileResponse.TagWeight> topTags = history.tags();
         String budgetBand = budgetBand(plans, requests);
         String pace = mostFrequent(requests.values().stream().map(TripRequest::getPace).toList());
         String travelerType = mostFrequent(requests.values().stream().map(TripRequest::getTravelerType).toList());
@@ -94,6 +96,7 @@ public class TouristProfileService {
                 userId,
                 explicitInterests,
                 visitedCities,
+                visitedResourceIds(history),
                 topTags,
                 budgetBand,
                 pace,
@@ -105,6 +108,7 @@ public class TouristProfileService {
                 profile.userId(),
                 profile.interests(),
                 profile.visitedCities(),
+                profile.visitedResourceIds(),
                 profile.topTags(),
                 profile.budgetBand(),
                 profile.pace(),
@@ -147,8 +151,7 @@ public class TouristProfileService {
                 .collect(Collectors.toMap(TripRequest::getId, Function.identity(), (left, right) -> left));
     }
 
-    private List<String> visitedCities(Long userId, Optional<TravelPreference> saved, Map<Long, TripRequest> requests) {
-        Set<String> cities = new LinkedHashSet<>();
+    private List<String> visitedCities(Long userId, Optional<TravelPreference> saved, Map<Long, TripRequest> requests) {        Set<String> cities = new LinkedHashSet<>();
         saved.ifPresent(preference -> cities.addAll(readList(preference.getVisitedCitiesJson())));
         requests.values().stream()
                 .map(TripRequest::getDestination)
@@ -159,13 +162,17 @@ public class TouristProfileService {
         return cities.stream().limit(VISITED_CITY_LIMIT).toList();
     }
 
-    private List<TouristProfileResponse.TagWeight> topTags(List<TravelPlan> plans) {
+    private History history(List<TravelPlan> plans) {
         Map<String, Double> weights = new LinkedHashMap<>();
         Map<String, Integer> hits = new LinkedHashMap<>();
+        Set<Long> resourceIds = new LinkedHashSet<>();
         for (TravelPlan plan : plans) {
             double factor = planFactor(plan);
             for (TravelPlanItem item : planItemRepository
                     .findAllByPlanIdOrderByDayNumberAscSequenceNoAsc(plan.getId())) {
+                if (item.getResourceId() != null) {
+                    resourceIds.add(item.getResourceId());
+                }
                 String tag = item.getTag() == null ? "" : item.getTag().trim();
                 if (tag.isEmpty()) {
                     continue;
@@ -174,7 +181,7 @@ public class TouristProfileService {
                 hits.merge(tag, 1, Integer::sum);
             }
         }
-        return weights.entrySet().stream()
+        List<TouristProfileResponse.TagWeight> tags = weights.entrySet().stream()
                 .filter(entry -> entry.getValue() >= 0.5)
                 .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
                 .limit(TOP_TAG_LIMIT)
@@ -183,6 +190,12 @@ public class TouristProfileService {
                         BigDecimal.valueOf(entry.getValue()).setScale(2, RoundingMode.HALF_UP).doubleValue(),
                         hits.getOrDefault(entry.getKey(), 0)))
                 .toList();
+        return new History(tags, resourceIds.stream().limit(VISITED_RESOURCE_LIMIT).toList());
+    }
+
+    /** 精确到资源的历史访问，用于“这个地方你去过”，避免整座城市被一刀切。 */
+    private List<Long> visitedResourceIds(History history) {
+        return history.visitedResourceIds();
     }
 
     private double planFactor(TravelPlan plan) {
@@ -242,8 +255,7 @@ public class TouristProfileService {
                 .orElse("");
     }
 
-    private String summarise(TouristProfileResponse profile) {
-        List<String> parts = new ArrayList<>();
+    private String summarise(TouristProfileResponse profile) {        List<String> parts = new ArrayList<>();
         if (!profile.topTags().isEmpty()) {
             parts.add("偏好" + profile.topTags().stream()
                     .map(TouristProfileResponse.TagWeight::tag)
@@ -265,6 +277,12 @@ public class TouristProfileService {
             parts.add("多为" + profile.travelerType());
         }
         return String.join("；", parts);
+    }
+
+    private record History(
+            List<TouristProfileResponse.TagWeight> tags,
+            List<Long> visitedResourceIds
+    ) {
     }
 
     private List<String> readList(String json) {

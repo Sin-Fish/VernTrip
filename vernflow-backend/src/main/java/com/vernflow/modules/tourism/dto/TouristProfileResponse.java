@@ -10,6 +10,7 @@ public record TouristProfileResponse(
         Long userId,
         List<String> interests,
         List<String> visitedCities,
+        List<Long> visitedResourceIds,
         List<TagWeight> topTags,
         String budgetBand,
         String pace,
@@ -26,7 +27,7 @@ public record TouristProfileResponse(
     }
 
     public static TouristProfileResponse empty(Long userId) {
-        return new TouristProfileResponse(userId, List.of(), List.of(), List.of(),
+        return new TouristProfileResponse(userId, List.of(), List.of(), List.of(), List.of(),
                 "", "", "", 0, "");
     }
 

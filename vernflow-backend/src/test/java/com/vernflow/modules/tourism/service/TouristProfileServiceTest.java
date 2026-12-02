@@ -82,6 +82,7 @@ class TouristProfileServiceTest {
 
         assertThat(profile.interests()).containsExactly("非遗", "美食");
         assertThat(profile.visitedCities()).contains("苏州", "杭州");
+        assertThat(profile.visitedResourceIds()).containsExactlyInAnyOrder(1L, 2L, 3L);
         assertThat(profile.planCount()).isEqualTo(1);
         assertThat(profile.topTags()).hasSize(2);
         assertThat(profile.topTags().getFirst().tag()).isEqualTo("非遗体验");
