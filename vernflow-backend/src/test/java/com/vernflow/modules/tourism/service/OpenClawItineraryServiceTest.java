@@ -124,6 +124,26 @@ class OpenClawItineraryServiceTest {
     }
 
     @Test
+    void shouldInjectTouristProfileIntoItineraryPrompt() {
+        when(sessionContextService.bind(eq(7L), eq(null), eq(false), eq(List.of())))
+                .thenReturn(new OpenClawSessionContextService.BoundSession(
+                        "verntrip:profile-prompt-test",
+                        LocalDateTime.now().plusMinutes(30)
+                ));
+        when(gatewayClient.createResponse(eq("verntrip:profile-prompt-test"), anyString(), anyString()))
+                .thenReturn(new OpenClawGatewayClient.ShadowResponse("resp_profile", "not-json", 0L, 0L));
+
+        service.generate(7L, request(), resources(), "偏好非遗体验；已去过杭州");
+
+        org.mockito.ArgumentCaptor<String> prompts = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(gatewayClient, org.mockito.Mockito.atLeastOnce())
+                .createResponse(eq("verntrip:profile-prompt-test"), prompts.capture(), anyString());
+        assertThat(prompts.getAllValues().getFirst())
+                .contains("游客长期画像")
+                .contains("偏好非遗体验；已去过杭州");
+    }
+
+    @Test
     void shouldMoveASingleTrustedLodgingNodeToDayOne() {
         when(sessionContextService.bind(eq(7L), eq(null), eq(false), eq(List.of())))
                 .thenReturn(new OpenClawSessionContextService.BoundSession(
