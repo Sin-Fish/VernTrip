@@ -32,6 +32,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HashMap;
@@ -51,6 +52,7 @@ public class TravelPlanningService {
     private static final String SUPPORTED_CITY = "杭州";
     private static final double RELOCATE_LODGING_KM = 1.0;
     private static final double NEARBY_LODGING_TRIGGER_KM = 0.5;
+    private static final double ROUTE_IMPROVEMENT_THRESHOLD = 0.20;
     private static final DateTimeFormatter DISPLAY_DATE = DateTimeFormatter.ofPattern("M月d日");
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
     };
@@ -478,6 +480,8 @@ public class TravelPlanningService {
                         ))
                         .toList(), resources, resourcesByName);
 
+        stops = optimizeDayRoutes(stops, resourcesByName);
+
         Map<String, TourismResource> resolvedByName = new HashMap<>(resourcesByName);
         if (stops.stream().anyMatch(stop -> !resolvedByName.containsKey(stop.resourceName()))) {
             dynamicTourismCatalogService.resourcesFor(request.getDestination())
@@ -525,9 +529,6 @@ public class TravelPlanningService {
             TripRequest request,
             List<TourismResource> resources
     ) {
-        if ("杭州".equals(dynamicTourismCatalogService.normalizeCity(request.getDestination()))) {
-            return hangzhouPlannedStops(request);
-        }
         return catalogPlannedStops(request, resources);
     }
 
@@ -802,8 +803,7 @@ public class TravelPlanningService {
         }
         Set<String> seen = new HashSet<>();
         double total = 0;
-        int terms = 0;
-        for (PlannedStop stop : new PlannedStop[]{previous, next, lastOfDay, firstOfNextDay}) {
+        for (PlannedStop stop : new PlannedStop[]{lastOfDay, firstOfNextDay, next, previous}) {
             if (stop == null || !seen.add(stop.resourceName())) {
                 continue;
             }
@@ -811,10 +811,10 @@ public class TravelPlanningService {
             if (!hasLocation(resource)) {
                 continue;
             }
-            total += distanceKm(hotel, resource);
-            terms++;
+            double weight = stop == lastOfDay ? 2.0 : stop == firstOfNextDay ? 1.0 : 0.5;
+            total += weight * distanceKm(hotel, resource);
         }
-        return terms == 0 ? Double.MAX_VALUE : total;
+        return total == 0 ? Double.MAX_VALUE : total;
     }
 
     private double nearestLodgingDistanceKm(List<TourismResource> lodging, List<TourismResource> anchors) {
@@ -924,6 +924,201 @@ public class TravelPlanningService {
                             + "晚，选在当天行程附近，减少夜间与次日清晨的通勤。",
                     "住宿",
                     catalogCost(request, best)
+            ));
+        }
+        return result;
+    }
+
+    /**
+     * 每天内部做一次「贪心 + 2-opt」的活动排序：用餐和住宿的时间槽固定，
+     * 只在活动槽之间重新分配节点。总路程缩短 20% 以上才采纳，避免打乱语义节奏。
+     */
+    private List<PlannedStop> optimizeDayRoutes(
+            List<PlannedStop> stops,
+            Map<String, TourismResource> resourcesByName
+    ) {
+        List<PlannedStop> result = new ArrayList<>(stops);
+        Map<Integer, List<Integer>> byDay = new LinkedHashMap<>();
+        for (int index = 0; index < result.size(); index++) {
+            byDay.computeIfAbsent(result.get(index).day(), day -> new ArrayList<>()).add(index);
+        }
+        for (List<Integer> dayIndexes : byDay.values()) {
+            reorderDayActivities(result, dayIndexes, resourcesByName);
+        }
+        return renumberSequences(result);
+    }
+
+    private void reorderDayActivities(
+            List<PlannedStop> stops,
+            List<Integer> dayIndexes,
+            Map<String, TourismResource> resourcesByName
+    ) {
+        List<Integer> slots = new ArrayList<>();
+        List<TourismResource> points = new ArrayList<>();
+        for (int index : dayIndexes) {
+            PlannedStop stop = stops.get(index);
+            if ("住宿".equals(stop.tag()) || "本地美食".equals(stop.tag())) {
+                continue;
+            }
+            TourismResource resource = resourcesByName.get(stop.resourceName());
+            if (!hasLocation(resource)) {
+                return;
+            }
+            slots.add(index);
+            points.add(resource);
+        }
+        if (slots.size() < 2) {
+            return;
+        }
+        double before = dayPathCost(stops, dayIndexes, resourcesByName, null, slots);
+        List<Integer> order = twoOpt(greedyOrder(points), points);
+        double after = dayPathCost(stops, dayIndexes, resourcesByName, order, slots);
+        boolean adopt = after < before * (1 - ROUTE_IMPROVEMENT_THRESHOLD);
+        log.info(
+                "route {} day {}: {} -> {} km {}",
+                adopt ? "optimized" : "kept",
+                stops.get(dayIndexes.get(0)).day(),
+                String.format("%.2f", before),
+                String.format("%.2f", after),
+                adopt ? String.format("(-%.0f%%)", (1 - after / before) * 100) : "(below 20% threshold)"
+        );
+        if (!adopt) {
+            return;
+        }
+        List<PlannedStop> originals = slots.stream().map(stops::get).toList();
+        for (int position = 0; position < slots.size(); position++) {
+            PlannedStop source = originals.get(order.get(position));
+            stops.set(slots.get(position), new PlannedStop(
+                    source.day(),
+                    source.sequence(),
+                    originals.get(position).time(),
+                    source.label(),
+                    source.resourceName(),
+                    source.description(),
+                    source.tag(),
+                    source.cost()
+            ));
+        }
+    }
+
+    /**
+     * 一天的完整步行成本：活动槽按给定顺序填充，用餐与住宿位置不变。
+     */
+    private double dayPathCost(
+            List<PlannedStop> stops,
+            List<Integer> dayIndexes,
+            Map<String, TourismResource> resourcesByName,
+            List<Integer> activityOrder,
+            List<Integer> slots
+    ) {
+        Map<Integer, Integer> slotToActivity = new LinkedHashMap<>();
+        for (int position = 0; position < slots.size(); position++) {
+            slotToActivity.put(slots.get(position), activityOrder == null ? position : activityOrder.get(position));
+        }
+        List<Integer> activityIndexes = new ArrayList<>();
+        for (int index : dayIndexes) {
+            if (slotToActivity.containsKey(index)) {
+                activityIndexes.add(index);
+            }
+        }
+        double total = 0;
+        TourismResource previous = null;
+        for (int index : dayIndexes) {
+            TourismResource resource;
+            if (slotToActivity.containsKey(index)) {
+                int sourcePosition = slotToActivity.get(index);
+                resource = resourcesByName.get(stops.get(slots.get(sourcePosition)).resourceName());
+            } else {
+                resource = resourcesByName.get(stops.get(index).resourceName());
+            }
+            if (!hasLocation(resource)) {
+                return Double.MAX_VALUE;
+            }
+            if (previous != null) {
+                total += distanceKm(previous, resource);
+            }
+            previous = resource;
+        }
+        return total;
+    }
+
+    private List<Integer> greedyOrder(List<TourismResource> points) {
+        int size = points.size();
+        List<Integer> order = new ArrayList<>();
+        boolean[] used = new boolean[size];
+        order.add(0);
+        used[0] = true;
+        for (int step = 1; step < size; step++) {
+            int last = order.get(order.size() - 1);
+            int best = -1;
+            double bestDistance = Double.MAX_VALUE;
+            for (int candidate = 0; candidate < size; candidate++) {
+                if (used[candidate]) {
+                    continue;
+                }
+                double distance = distanceKm(points.get(last), points.get(candidate));
+                if (distance < bestDistance) {
+                    best = candidate;
+                    bestDistance = distance;
+                }
+            }
+            order.add(best);
+            used[best] = true;
+        }
+        return order;
+    }
+
+    private List<Integer> twoOpt(List<Integer> order, List<TourismResource> points) {
+        List<Integer> best = new ArrayList<>(order);
+        boolean improved = true;
+        int guard = 0;
+        while (improved && guard++ < 50) {
+            improved = false;
+            for (int i = 1; i < best.size() - 1; i++) {
+                for (int k = i + 1; k < best.size(); k++) {
+                    List<Integer> candidate = new ArrayList<>(best);
+                    Collections.reverse(candidate.subList(i, k + 1));
+                    if (pathCost(points, candidate) + 1e-9 < pathCost(points, best)) {
+                        best = candidate;
+                        improved = true;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private double pathCost(List<TourismResource> points, List<Integer> order) {
+        List<Integer> sequence = order != null ? order : defaultOrder(points.size());
+        double total = 0;
+        for (int i = 1; i < sequence.size(); i++) {
+            total += distanceKm(points.get(sequence.get(i - 1)), points.get(sequence.get(i)));
+        }
+        return total;
+    }
+
+    private List<Integer> defaultOrder(int size) {
+        List<Integer> order = new ArrayList<>(size);
+        for (int index = 0; index < size; index++) {
+            order.add(index);
+        }
+        return order;
+    }
+
+    private List<PlannedStop> renumberSequences(List<PlannedStop> stops) {
+        Map<Integer, Integer> counters = new LinkedHashMap<>();
+        List<PlannedStop> result = new ArrayList<>(stops.size());
+        for (PlannedStop stop : stops) {
+            int next = counters.merge(stop.day(), 1, Integer::sum);
+            result.add(new PlannedStop(
+                    stop.day(),
+                    next,
+                    stop.time(),
+                    stop.label(),
+                    stop.resourceName(),
+                    stop.description(),
+                    stop.tag(),
+                    stop.cost()
             ));
         }
         return result;
