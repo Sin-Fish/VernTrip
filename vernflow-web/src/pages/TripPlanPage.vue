@@ -300,17 +300,17 @@ function startOver() {
                     </button>
                     <div v-if="mapLink(item) || hotelHref(item)" class="node-links">
                       <a
-                        v-if="mapLink(item)"
-                        :href="mapLink(item)"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >在高德查看 <span>↗</span></a>
-                      <a
                         v-if="hotelHref(item)"
                         :href="hotelHref(item)"
                         target="_blank"
                         rel="noopener noreferrer"
                       >{{ hotelLabel(item) }} <span>↗</span></a>
+                      <a
+                        v-if="mapLink(item)"
+                        :href="mapLink(item)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >{{ item.tag === "住宿" ? "高德看位置" : "在高德查看" }} <span>↗</span></a>
                     </div>
                   </div>
                 </li>
