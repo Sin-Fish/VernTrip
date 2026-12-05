@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 public class TravelPlanningService {
 
     private static final String SUPPORTED_CITY = "杭州";
+    private static final double RELOCATE_LODGING_KM = 8.0;
     private static final DateTimeFormatter DISPLAY_DATE = DateTimeFormatter.ofPattern("M月d日");
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
     };
@@ -458,7 +459,7 @@ public class TravelPlanningService {
                 .orElse(null);
         List<PlannedStop> stops = agentItinerary == null
                 ? plannedStops(request, resources)
-                : agentItinerary.stops().stream()
+                : relocateDistantLodging(request, agentItinerary.stops().stream()
                         .map(stop -> new PlannedStop(
                                 stop.day(),
                                 stop.sequence(),
@@ -469,7 +470,7 @@ public class TravelPlanningService {
                                 stop.tag(),
                                 stop.cost()
                         ))
-                        .toList();
+                        .toList(), resources, resourcesByName);
         String generationEngine = agentItinerary != null
                 ? "openclaw"
                 : openClawProperties.primaryEnabled() ? "local-fallback" : "local";
@@ -681,7 +682,11 @@ public class TravelPlanningService {
             ));
 
             if (day == 1 && request.getDays() > 1) {
-                TourismResource hotel = selectCatalogResource(lodging, 0, dayResourceIds);
+                TourismResource hotel = selectLodgingResource(
+                        lodging,
+                        List.of(morning, lunch, afternoon),
+                        dayResourceIds
+                );
                 stops.add(catalogStop(
                         request,
                         hotel,
@@ -707,6 +712,133 @@ public class TravelPlanningService {
             }
         }
         throw new BusinessException("当前目的地没有足够的不同类型资源用于编排行程。");
+    }
+
+    /**
+     * 住宿优先选离当天行程最近的一家，距离接近时再比价格，
+     * 避免自动导入城市时按资源顺序选中几十公里外的酒店。
+     */
+    private TourismResource selectLodgingResource(
+            List<TourismResource> lodging,
+            List<TourismResource> anchors,
+            Set<Long> usedResourceIds
+    ) {
+        TourismResource best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (TourismResource candidate : lodging) {
+            if (usedResourceIds.contains(candidate.getId())) {
+                continue;
+            }
+            double distance = nearestDistanceKm(candidate, anchors);
+            if (best == null
+                    || distance < bestDistance - 0.3
+                    || (Math.abs(distance - bestDistance) <= 0.3 && cheaper(candidate, best))) {
+                best = candidate;
+                bestDistance = distance;
+            }
+        }
+        if (best == null) {
+            return selectCatalogResource(lodging, 0, usedResourceIds);
+        }
+        usedResourceIds.add(best.getId());
+        return best;
+    }
+
+    private boolean cheaper(TourismResource candidate, TourismResource current) {
+        BigDecimal candidatePrice = candidate.getPriceMin() == null ? BigDecimal.ZERO : candidate.getPriceMin();
+        BigDecimal currentPrice = current.getPriceMin() == null ? BigDecimal.ZERO : current.getPriceMin();
+        return candidatePrice.compareTo(currentPrice) < 0;
+    }
+
+    private double nearestDistanceKm(TourismResource resource, List<TourismResource> anchors) {
+        if (!hasLocation(resource)) {
+            return Double.MAX_VALUE;
+        }
+        double best = Double.MAX_VALUE;
+        for (TourismResource anchor : anchors) {
+            if (!hasLocation(anchor)) {
+                continue;
+            }
+            best = Math.min(best, distanceKm(resource, anchor));
+        }
+        return best;
+    }
+
+    private boolean hasLocation(TourismResource resource) {
+        return resource != null && resource.getLongitude() != null && resource.getLatitude() != null;
+    }
+
+    private double distanceKm(TourismResource from, TourismResource to) {
+        double lat1 = Math.toRadians(from.getLatitude().doubleValue());
+        double lat2 = Math.toRadians(to.getLatitude().doubleValue());
+        double deltaLat = lat2 - lat1;
+        double deltaLon = Math.toRadians(to.getLongitude().doubleValue() - from.getLongitude().doubleValue());
+        double h = Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2)
+                + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) * Math.sin(deltaLon / 2);
+        return 2 * 6371.0 * Math.asin(Math.min(1.0, Math.sqrt(h)));
+    }
+
+    /**
+     * AI 排出的住宿如果离整趟行程明显更远（超过最近的备选 8 公里以上），
+     * 换成更近的一家，避免出现「两天行程住到九十公里外」这类方案。
+     */
+    private List<PlannedStop> relocateDistantLodging(
+            TripRequest request,
+            List<PlannedStop> stops,
+            List<TourismResource> resources,
+            Map<String, TourismResource> resourcesByName
+    ) {
+        List<TourismResource> lodging = resources.stream()
+                .filter(resource -> resource.getCategory() == TourismResource.Category.LODGING)
+                .toList();
+        if (lodging.size() < 2) {
+            return stops;
+        }
+
+        List<TourismResource> anchors = stops.stream()
+                .filter(stop -> !"住宿".equals(stop.tag()))
+                .map(stop -> resourcesByName.get(stop.resourceName()))
+                .filter(Objects::nonNull)
+                .filter(this::hasLocation)
+                .toList();
+        if (anchors.isEmpty()) {
+            return stops;
+        }
+
+        List<PlannedStop> result = new ArrayList<>(stops);
+        for (int index = 0; index < result.size(); index++) {
+            PlannedStop stop = result.get(index);
+            if (!"住宿".equals(stop.tag())) {
+                continue;
+            }
+            TourismResource current = resourcesByName.get(stop.resourceName());
+            double currentDistance = nearestDistanceKm(current, anchors);
+            TourismResource nearest = null;
+            double nearestDistance = Double.MAX_VALUE;
+            for (TourismResource candidate : lodging) {
+                double distance = nearestDistanceKm(candidate, anchors);
+                if (distance < nearestDistance
+                        || (nearest != null && Math.abs(distance - nearestDistance) <= 0.3 && cheaper(candidate, nearest))) {
+                    nearest = candidate;
+                    nearestDistance = distance;
+                }
+            }
+            if (nearest == null || currentDistance <= nearestDistance + RELOCATE_LODGING_KM) {
+                continue;
+            }
+            result.set(index, new PlannedStop(
+                    stop.day(),
+                    stop.sequence(),
+                    stop.time(),
+                    stop.label(),
+                    nearest.getName(),
+                    "连续入住" + Math.max(1, request.getDays() - 1)
+                            + "晚，选在当天行程附近，减少夜间与次日清晨的通勤。",
+                    "住宿",
+                    catalogCost(request, nearest)
+            ));
+        }
+        return result;
     }
 
     private PlannedStop catalogStop(
