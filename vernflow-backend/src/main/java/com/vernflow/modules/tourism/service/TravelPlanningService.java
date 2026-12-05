@@ -771,6 +771,52 @@ public class TravelPlanningService {
         return candidatePrice.compareTo(currentPrice) < 0;
     }
 
+    /**
+     * 住宿的通勤成本：把「入住前站、入住后站、当晚最后一站、次日第一站」
+     * 到酒店的距离加起来，就是住这家要多走的路，越小越顺路。
+     */
+    private double lodgingCommuteKm(
+            TourismResource hotel,
+            List<PlannedStop> stops,
+            int index,
+            Map<String, TourismResource> resourcesByName
+    ) {
+        if (!hasLocation(hotel)) {
+            return Double.MAX_VALUE;
+        }
+        int day = stops.get(index).day();
+        PlannedStop previous = index > 0 ? stops.get(index - 1) : null;
+        PlannedStop next = index + 1 < stops.size() ? stops.get(index + 1) : null;
+        PlannedStop lastOfDay = null;
+        PlannedStop firstOfNextDay = null;
+        for (PlannedStop stop : stops) {
+            if ("住宿".equals(stop.tag())) {
+                continue;
+            }
+            if (stop.day() == day) {
+                lastOfDay = stop;
+            }
+            if (stop.day() == day + 1 && firstOfNextDay == null) {
+                firstOfNextDay = stop;
+            }
+        }
+        Set<String> seen = new HashSet<>();
+        double total = 0;
+        int terms = 0;
+        for (PlannedStop stop : new PlannedStop[]{previous, next, lastOfDay, firstOfNextDay}) {
+            if (stop == null || !seen.add(stop.resourceName())) {
+                continue;
+            }
+            TourismResource resource = resourcesByName.get(stop.resourceName());
+            if (!hasLocation(resource)) {
+                continue;
+            }
+            total += distanceKm(hotel, resource);
+            terms++;
+        }
+        return terms == 0 ? Double.MAX_VALUE : total;
+    }
+
     private double nearestLodgingDistanceKm(List<TourismResource> lodging, List<TourismResource> anchors) {
         double best = Double.MAX_VALUE;
         for (TourismResource candidate : lodging) {
@@ -840,7 +886,6 @@ public class TravelPlanningService {
                 continue;
             }
             TourismResource current = resourcesByName.get(stop.resourceName());
-            double currentDistance = nearestDistanceKm(current, anchors);
             List<TourismResource> candidates = new ArrayList<>(lodging);
             double bestExisting = nearestLodgingDistanceKm(candidates, anchors);
             if (bestExisting > NEARBY_LODGING_TRIGGER_KM) {
@@ -853,31 +898,32 @@ public class TravelPlanningService {
                 log.info("nearby lodging for {}: best existing {} km, fetched {}", request.getDestination(), String.format("%.2f", bestExisting), nearby.size());
                 candidates.addAll(nearby);
             }
-            TourismResource nearest = null;
-            double nearestDistance = Double.MAX_VALUE;
+            double currentScore = lodgingCommuteKm(current, result, index, resourcesByName);
+            TourismResource best = null;
+            double bestScore = Double.MAX_VALUE;
             for (TourismResource candidate : candidates) {
-                double distance = nearestDistanceKm(candidate, anchors);
-                if (distance < nearestDistance
-                        || (nearest != null && Math.abs(distance - nearestDistance) <= 0.3 && cheaper(candidate, nearest))) {
-                    nearest = candidate;
-                    nearestDistance = distance;
+                double score = lodgingCommuteKm(candidate, result, index, resourcesByName);
+                if (score < bestScore - 0.05
+                        || (best != null && Math.abs(score - bestScore) <= 0.05 && cheaper(candidate, best))) {
+                    best = candidate;
+                    bestScore = score;
                 }
             }
-            if (nearest == null || currentDistance <= nearestDistance + RELOCATE_LODGING_KM) {
-                log.info("lodging kept: {} (current {} km, nearest {} km)", stop.resourceName(), String.format("%.2f", currentDistance), String.format("%.2f", nearestDistance));
+            if (best == null || currentScore <= bestScore + RELOCATE_LODGING_KM) {
+                log.info("lodging kept: {} (score {} km, best {} km)", stop.resourceName(), String.format("%.2f", currentScore), String.format("%.2f", bestScore));
                 continue;
             }
-            log.info("lodging relocated: {} -> {} (current {} km, nearest {} km)", stop.resourceName(), nearest.getName(), String.format("%.2f", currentDistance), String.format("%.2f", nearestDistance));
+            log.info("lodging relocated: {} -> {} (score {} km, best {} km)", stop.resourceName(), best.getName(), String.format("%.2f", currentScore), String.format("%.2f", bestScore));
             result.set(index, new PlannedStop(
                     stop.day(),
                     stop.sequence(),
                     stop.time(),
                     stop.label(),
-                    nearest.getName(),
+                    best.getName(),
                     "连续入住" + Math.max(1, request.getDays() - 1)
                             + "晚，选在当天行程附近，减少夜间与次日清晨的通勤。",
                     "住宿",
-                    catalogCost(request, nearest)
+                    catalogCost(request, best)
             ));
         }
         return result;
