@@ -14,6 +14,7 @@ const nodeAdjustmentOpen = ref(false);
 const selectedNode = ref(null);
 const nodeAdjustment = ref({ action: "replace", note: "", time: "" });
 const savedNotice = ref("");
+const hotelLinks = ref({});
 
 const plan = computed(() => state.currentPlan);
 const selectedDay = computed(() => plan.value?.days.find((day) => day.day === activeDay.value) ?? plan.value?.days[0]);
@@ -50,6 +51,8 @@ watch(
   { immediate: true },
 );
 
+watch(plan, () => { resolveHotelLinks(); }, { immediate: true });
+
 async function syncPlanUrl(nextPlan) {
   if (!nextPlan || String(route.query.plan ?? "") === String(nextPlan.id)) return;
   await router.replace({ name: "travel-plan", query: { plan: String(nextPlan.id) } });
@@ -64,6 +67,8 @@ const CTRIP_CITY_IDS = {
   乌鲁木齐: 39, 拉萨: 41, 海口: 42, 三亚: 43, 香港: 58, 澳门: 59,
 };
 
+const hotelLinkCache = new Map();
+
 function mapLink(item) {
   const lng = Number(item.longitude);
   const lat = Number(item.latitude);
@@ -74,10 +79,66 @@ function mapLink(item) {
   return item.amapPoiId ? `https://www.amap.com/place/${item.amapPoiId}` : "";
 }
 
-function bookingLink(item) {
-  if (item.tag !== "住宿") return "";
+function normalizeHotelName(value) {
+  return (value || "")
+    .replace(/[（(][^）)]*[）)]/g, "")
+    .replace(/[\s·・\-—_]/g, "")
+    .toLowerCase();
+}
+
+function cityHotelListUrl() {
   const cityId = CTRIP_CITY_IDS[plan.value?.request?.destination?.trim()];
   return cityId ? `https://hotels.ctrip.com/hotels/list?city=${cityId}` : "";
+}
+
+async function lookupCtripHotel(name) {
+  const key = normalizeHotelName(name);
+  if (!key || key.length < 3) return null;
+  if (hotelLinkCache.has(key)) return hotelLinkCache.get(key);
+  let result = null;
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 6000);
+    const response = await fetch(
+      `https://m.ctrip.com/restapi/h5api/globalsearch/search?action=gsonline&source=globalonline&keyword=${encodeURIComponent(name)}&t=${Date.now()}`,
+      { signal: controller.signal },
+    );
+    window.clearTimeout(timer);
+    const payload = await response.json();
+    const cityId = CTRIP_CITY_IDS[plan.value?.request?.destination?.trim()];
+    const match = (payload.data || []).find((entry) => {
+      if (entry.type !== "hotel" || !entry.url) return false;
+      if (cityId && !entry.url.includes(`cityid=${cityId}`)) return false;
+      const candidate = normalizeHotelName(entry.word);
+      return candidate === key || candidate.includes(key) || key.includes(candidate);
+    });
+    if (match) result = match.url.replace(/^http:/, "https:");
+  } catch (error) {
+    result = null;
+  }
+  hotelLinkCache.set(key, result);
+  return result;
+}
+
+async function resolveHotelLinks() {
+  const items = (plan.value?.days ?? [])
+    .flatMap((day) => day.items ?? [])
+    .filter((item) => item.tag === "住宿");
+  await Promise.all(items.map(async (item) => {
+    if (item.itemId in hotelLinks.value) return;
+    const url = await lookupCtripHotel(item.placeName || item.title);
+    hotelLinks.value = { ...hotelLinks.value, [item.itemId]: url };
+  }));
+}
+
+function hotelHref(item) {
+  if (item.tag !== "住宿") return "";
+  if (!(item.itemId in hotelLinks.value)) return "";
+  return hotelLinks.value[item.itemId] || cityHotelListUrl();
+}
+
+function hotelLabel(item) {
+  return hotelLinks.value[item.itemId] ? "订这家酒店" : "携程找酒店";
 }
 
 function budgetWidth(value) {
@@ -237,7 +298,7 @@ function startOver() {
                     >
                       调整此节点 <span>↗</span>
                     </button>
-                    <div v-if="mapLink(item) || bookingLink(item)" class="node-links">
+                    <div v-if="mapLink(item) || hotelHref(item)" class="node-links">
                       <a
                         v-if="mapLink(item)"
                         :href="mapLink(item)"
@@ -245,11 +306,11 @@ function startOver() {
                         rel="noopener noreferrer"
                       >在高德查看 <span>↗</span></a>
                       <a
-                        v-if="bookingLink(item)"
-                        :href="bookingLink(item)"
+                        v-if="hotelHref(item)"
+                        :href="hotelHref(item)"
                         target="_blank"
                         rel="noopener noreferrer"
-                      >携程找酒店 <span>↗</span></a>
+                      >{{ hotelLabel(item) }} <span>↗</span></a>
                     </div>
                   </div>
                 </li>
