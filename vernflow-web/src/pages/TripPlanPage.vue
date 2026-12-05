@@ -55,6 +55,31 @@ async function syncPlanUrl(nextPlan) {
   await router.replace({ name: "travel-plan", query: { plan: String(nextPlan.id) } });
 }
 
+const CTRIP_CITY_IDS = {
+  北京: 1, 上海: 2, 天津: 3, 重庆: 4, 哈尔滨: 5, 大连: 6, 青岛: 7,
+  西安: 10, 敦煌: 11, 南京: 12, 无锡: 13, 苏州: 14, 扬州: 15, 镇江: 16,
+  杭州: 17, 西塘: 18, 舟山: 19, 淳安: 20, 千岛湖: 21, 绍兴: 22, 黄山: 23,
+  九江: 24, 厦门: 25, 武夷山: 26, 张家界: 27, 成都: 28, 深圳: 30, 珠海: 31,
+  广州: 32, 桂林: 33, 昆明: 34, 西双版纳: 35, 大理: 36, 丽江: 37, 贵阳: 38,
+  乌鲁木齐: 39, 拉萨: 41, 海口: 42, 三亚: 43, 香港: 58, 澳门: 59,
+};
+
+function mapLink(item) {
+  const lng = Number(item.longitude);
+  const lat = Number(item.latitude);
+  if (Number.isFinite(lng) && Number.isFinite(lat)) {
+    const name = encodeURIComponent(item.title || item.placeName || "");
+    return `https://uri.amap.com/marker?position=${lng},${lat}&name=${name}&coordinate=gaode&callnative=0`;
+  }
+  return item.amapPoiId ? `https://www.amap.com/place/${item.amapPoiId}` : "";
+}
+
+function bookingLink(item) {
+  if (item.tag !== "住宿") return "";
+  const cityId = CTRIP_CITY_IDS[plan.value?.request?.destination?.trim()];
+  return cityId ? `https://hotels.ctrip.com/hotels/list?city=${cityId}` : "";
+}
+
 function budgetWidth(value) {
   if (!plan.value?.budget.total) {
     return 0;
@@ -212,6 +237,20 @@ function startOver() {
                     >
                       调整此节点 <span>↗</span>
                     </button>
+                    <div v-if="mapLink(item) || bookingLink(item)" class="node-links">
+                      <a
+                        v-if="mapLink(item)"
+                        :href="mapLink(item)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >在高德查看 <span>↗</span></a>
+                      <a
+                        v-if="bookingLink(item)"
+                        :href="bookingLink(item)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >携程找酒店 <span>↗</span></a>
+                    </div>
                   </div>
                 </li>
               </ol>
@@ -644,6 +683,35 @@ function startOver() {
 .node-adjust-button {
   margin-top: 10px;
   font-size: 11px;
+}
+
+.node-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.node-links a {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 3px 0;
+  color: var(--travel-forest);
+  border-bottom: 1px solid rgba(31, 89, 82, .18);
+  font-size: 10px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: color .18s ease, border-color .18s ease;
+}
+
+.node-links a span {
+  color: var(--travel-clay);
+}
+
+.node-links a:hover {
+  color: var(--travel-clay);
+  border-color: var(--travel-clay);
 }
 
 .day-map-column {
