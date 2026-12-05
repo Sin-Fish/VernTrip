@@ -60,6 +60,41 @@ public class AmapPoiClient {
     }
 
     /**
+     * 按坐标周边检索 POI，用于「住宿就近选」时补一批附近的候选。
+     */
+    public List<AmapPoi> searchAround(
+            String city,
+            String keyword,
+            BigDecimal longitude,
+            BigDecimal latitude,
+            int radiusMeters
+    ) {
+        if (!available() || longitude == null || latitude == null || !StringUtils.hasText(keyword)) {
+            return List.of();
+        }
+
+        try {
+            JsonNode response = restClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/v5/place/around")
+                            .queryParam("key", properties.key())
+                            .queryParam("keywords", keyword.trim())
+                            .queryParam("location", longitude.toPlainString() + "," + latitude.toPlainString())
+                            .queryParam("radius", Math.max(200, radiusMeters))
+                            .queryParam("sortrule", "distance")
+                            .queryParam("show_fields", "business")
+                            .queryParam("page_size", properties.effectivePageSize())
+                            .queryParam("page_num", 1)
+                            .build())
+                    .retrieve()
+                    .body(JsonNode.class);
+            return parseResponse(response);
+        } catch (RestClientException exception) {
+            throw new AmapPoiException("AMap POI around search failed", exception);
+        }
+    }
+
+    /**
      * 拉取 POI 实景照片（最多 3 张），优先按 POI id 精确查询，失败时按名称+城市搜索。
      * 返回空列表表示无照片可用（调用方应走兜底素材）。
      */

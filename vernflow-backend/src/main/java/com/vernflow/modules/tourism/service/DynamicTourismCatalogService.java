@@ -29,6 +29,7 @@ public class DynamicTourismCatalogService {
     private static final String AMAP_SOURCE = "高德 POI 2.0（动态检索）";
     private static final long AMAP_SEARCH_INTERVAL_MS = 400L;
     private static final long AMAP_RETRY_BACKOFF_MS = 1200L;
+    private static final int NEARBY_LODGING_RADIUS_METERS = 3000;
     private static final List<SearchDefinition> SEARCH_DEFINITIONS = List.of(
             new SearchDefinition("景点", TourismResource.Category.SCENIC),
             new SearchDefinition("博物馆", TourismResource.Category.CULTURE),
@@ -73,8 +74,68 @@ public class DynamicTourismCatalogService {
         return publishedResources(catalogCity);
     }
 
-    private int importAmapResources(String queryCity, String catalogCity) {
+    /**
+     * 按坐标补齐附近的住宿候选：城市级关键词检索容易漏掉真正近的酒店，
+     * 这里用周边检索补一批并落库，供编排时按距离挑最近的。
+     */
+    @Transactional
+    public List<TourismResource> nearbyLodging(String city, BigDecimal longitude, BigDecimal latitude) {
+        String catalogCity = normalizeCity(requireCity(city));
+        if (!amapPoiClient.available() || longitude == null || latitude == null) {
+            return List.of();
+        }
+        List<AmapPoi> pois;
+        try {
+            pois = amapPoiClient.searchAround(
+                    catalogCity,
+                    "酒店",
+                    longitude,
+                    latitude,
+                    NEARBY_LODGING_RADIUS_METERS
+            );
+        } catch (AmapPoiClient.AmapPoiException exception) {
+            log.warn("AMap nearby lodging search failed for city={}: {}", catalogCity, exception.getMessage());
+            return List.of();
+        }
         int imported = 0;
+        for (AmapPoi poi : pois) {
+            if (validPoi(poi) && importPoi(catalogCity, TourismResource.Category.LODGING, poi)) {
+                imported++;
+            }
+        }
+        if (imported > 0) {
+            log.info("Imported {} nearby lodgings for {}", imported, catalogCity);
+        }
+        return publishedResources(catalogCity).stream()
+                .filter(resource -> resource.getCategory() == TourismResource.Category.LODGING)
+                .filter(resource -> withinRadius(resource, longitude, latitude))
+                .toList();
+    }
+
+    private boolean withinRadius(TourismResource resource, BigDecimal longitude, BigDecimal latitude) {
+        if (resource.getLongitude() == null || resource.getLatitude() == null) {
+            return false;
+        }
+        double km = distanceKm(
+                resource.getLongitude().doubleValue(),
+                resource.getLatitude().doubleValue(),
+                longitude.doubleValue(),
+                latitude.doubleValue()
+        );
+        return km <= NEARBY_LODGING_RADIUS_METERS / 1000.0;
+    }
+
+    private double distanceKm(double fromLng, double fromLat, double toLng, double toLat) {
+        double lat1 = Math.toRadians(fromLat);
+        double lat2 = Math.toRadians(toLat);
+        double deltaLat = lat2 - lat1;
+        double deltaLng = Math.toRadians(toLng - fromLng);
+        double h = Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2)
+                + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) * Math.sin(deltaLng / 2);
+        return 2 * 6371.0 * Math.asin(Math.min(1.0, Math.sqrt(h)));
+    }
+
+    private int importAmapResources(String queryCity, String catalogCity) {        int imported = 0;
         LinkedHashSet<String> seenPoiIds = new LinkedHashSet<>();
         boolean firstSearch = true;
         for (SearchDefinition definition : SEARCH_DEFINITIONS) {

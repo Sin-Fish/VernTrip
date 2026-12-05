@@ -21,6 +21,9 @@ import com.vernflow.modules.tourism.repository.TripFeedbackRepository;
 import com.vernflow.modules.tourism.repository.TripRequestRepository;
 import com.vernflow.modules.user.service.UserAuthService;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -31,6 +34,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,8 +47,10 @@ import java.util.stream.Collectors;
 @Service
 public class TravelPlanningService {
 
+    private static final Logger log = LoggerFactory.getLogger(TravelPlanningService.class);
     private static final String SUPPORTED_CITY = "杭州";
-    private static final double RELOCATE_LODGING_KM = 8.0;
+    private static final double RELOCATE_LODGING_KM = 1.0;
+    private static final double NEARBY_LODGING_TRIGGER_KM = 0.5;
     private static final DateTimeFormatter DISPLAY_DATE = DateTimeFormatter.ofPattern("M月d日");
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
     };
@@ -471,6 +477,12 @@ public class TravelPlanningService {
                                 stop.cost()
                         ))
                         .toList(), resources, resourcesByName);
+
+        Map<String, TourismResource> resolvedByName = new HashMap<>(resourcesByName);
+        if (stops.stream().anyMatch(stop -> !resolvedByName.containsKey(stop.resourceName()))) {
+            dynamicTourismCatalogService.resourcesFor(request.getDestination())
+                    .forEach(resource -> resolvedByName.putIfAbsent(resource.getName(), resource));
+        }
         String generationEngine = agentItinerary != null
                 ? "openclaw"
                 : openClawProperties.primaryEnabled() ? "local-fallback" : "local";
@@ -495,7 +507,7 @@ public class TravelPlanningService {
         List<TravelPlanItem> items = stops.stream()
                 .map(stop -> TravelPlanItem.create(
                         plan.getId(),
-                        requireResource(resourcesByName, stop.resourceName()),
+                        requireResource(resolvedByName, stop.resourceName()),
                         stop.day(),
                         stop.sequence(),
                         stop.time(),
@@ -682,9 +694,18 @@ public class TravelPlanningService {
             ));
 
             if (day == 1 && request.getDays() > 1) {
+                List<TourismResource> anchors = List.of(morning, lunch, afternoon);
+                List<TourismResource> candidates = new ArrayList<>(lodging);
+                if (nearestLodgingDistanceKm(candidates, anchors) > NEARBY_LODGING_TRIGGER_KM) {
+                    candidates.addAll(dynamicTourismCatalogService.nearbyLodging(
+                            request.getDestination(),
+                            afternoon.getLongitude(),
+                            afternoon.getLatitude()
+                    ));
+                }
                 TourismResource hotel = selectLodgingResource(
-                        lodging,
-                        List.of(morning, lunch, afternoon),
+                        candidates,
+                        anchors,
                         dayResourceIds
                 );
                 stops.add(catalogStop(
@@ -750,8 +771,15 @@ public class TravelPlanningService {
         return candidatePrice.compareTo(currentPrice) < 0;
     }
 
-    private double nearestDistanceKm(TourismResource resource, List<TourismResource> anchors) {
-        if (!hasLocation(resource)) {
+    private double nearestLodgingDistanceKm(List<TourismResource> lodging, List<TourismResource> anchors) {
+        double best = Double.MAX_VALUE;
+        for (TourismResource candidate : lodging) {
+            best = Math.min(best, nearestDistanceKm(candidate, anchors));
+        }
+        return best;
+    }
+
+    private double nearestDistanceKm(TourismResource resource, List<TourismResource> anchors) {        if (!hasLocation(resource)) {
             return Double.MAX_VALUE;
         }
         double best = Double.MAX_VALUE;
@@ -813,9 +841,21 @@ public class TravelPlanningService {
             }
             TourismResource current = resourcesByName.get(stop.resourceName());
             double currentDistance = nearestDistanceKm(current, anchors);
+            List<TourismResource> candidates = new ArrayList<>(lodging);
+            double bestExisting = nearestLodgingDistanceKm(candidates, anchors);
+            if (bestExisting > NEARBY_LODGING_TRIGGER_KM) {
+                TourismResource anchor = anchors.get(0);
+                List<TourismResource> nearby = dynamicTourismCatalogService.nearbyLodging(
+                        request.getDestination(),
+                        anchor.getLongitude(),
+                        anchor.getLatitude()
+                );
+                log.info("nearby lodging for {}: best existing {} km, fetched {}", request.getDestination(), String.format("%.2f", bestExisting), nearby.size());
+                candidates.addAll(nearby);
+            }
             TourismResource nearest = null;
             double nearestDistance = Double.MAX_VALUE;
-            for (TourismResource candidate : lodging) {
+            for (TourismResource candidate : candidates) {
                 double distance = nearestDistanceKm(candidate, anchors);
                 if (distance < nearestDistance
                         || (nearest != null && Math.abs(distance - nearestDistance) <= 0.3 && cheaper(candidate, nearest))) {
@@ -824,8 +864,10 @@ public class TravelPlanningService {
                 }
             }
             if (nearest == null || currentDistance <= nearestDistance + RELOCATE_LODGING_KM) {
+                log.info("lodging kept: {} (current {} km, nearest {} km)", stop.resourceName(), String.format("%.2f", currentDistance), String.format("%.2f", nearestDistance));
                 continue;
             }
+            log.info("lodging relocated: {} -> {} (current {} km, nearest {} km)", stop.resourceName(), nearest.getName(), String.format("%.2f", currentDistance), String.format("%.2f", nearestDistance));
             result.set(index, new PlannedStop(
                     stop.day(),
                     stop.sequence(),
