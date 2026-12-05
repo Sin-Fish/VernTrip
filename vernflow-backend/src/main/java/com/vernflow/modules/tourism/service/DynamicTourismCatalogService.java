@@ -27,6 +27,8 @@ public class DynamicTourismCatalogService {
 
     private static final Logger log = LoggerFactory.getLogger(DynamicTourismCatalogService.class);
     private static final String AMAP_SOURCE = "高德 POI 2.0（动态检索）";
+    private static final long AMAP_SEARCH_INTERVAL_MS = 400L;
+    private static final long AMAP_RETRY_BACKOFF_MS = 1200L;
     private static final List<SearchDefinition> SEARCH_DEFINITIONS = List.of(
             new SearchDefinition("景点", TourismResource.Category.SCENIC),
             new SearchDefinition("博物馆", TourismResource.Category.CULTURE),
@@ -74,19 +76,13 @@ public class DynamicTourismCatalogService {
     private int importAmapResources(String queryCity, String catalogCity) {
         int imported = 0;
         LinkedHashSet<String> seenPoiIds = new LinkedHashSet<>();
+        boolean firstSearch = true;
         for (SearchDefinition definition : SEARCH_DEFINITIONS) {
-            List<AmapPoi> pois;
-            try {
-                pois = amapPoiClient.search(queryCity, definition.keyword());
-            } catch (AmapPoiClient.AmapPoiException exception) {
-                log.warn(
-                        "AMap catalog search failed for city={} keyword={}: {}",
-                        catalogCity,
-                        definition.keyword(),
-                        exception.getMessage()
-                );
-                continue;
+            if (!firstSearch) {
+                pause(AMAP_SEARCH_INTERVAL_MS);
             }
+            firstSearch = false;
+            List<AmapPoi> pois = searchPois(queryCity, catalogCity, definition);
             for (AmapPoi poi : pois) {
                 if (!seenPoiIds.add(poi.id()) || !validPoi(poi)) {
                     continue;
@@ -97,6 +93,34 @@ public class DynamicTourismCatalogService {
             }
         }
         return imported;
+    }
+
+    private List<AmapPoi> searchPois(String queryCity, String catalogCity, SearchDefinition definition) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                return amapPoiClient.search(queryCity, definition.keyword());
+            } catch (AmapPoiClient.AmapPoiException exception) {
+                if (attempt == 2) {
+                    log.warn(
+                            "AMap catalog search failed for city={} keyword={}: {}",
+                            catalogCity,
+                            definition.keyword(),
+                            exception.getMessage()
+                    );
+                    return List.of();
+                }
+                pause(AMAP_RETRY_BACKOFF_MS);
+            }
+        }
+        return List.of();
+    }
+
+    private void pause(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private boolean importPoi(String city, TourismResource.Category category, AmapPoi poi) {
