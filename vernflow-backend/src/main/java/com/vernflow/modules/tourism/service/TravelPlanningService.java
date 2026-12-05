@@ -564,7 +564,7 @@ public class TravelPlanningService {
         }
 
         firstDay.add(new PlannedStop(1, 4, "18:30", "今晚住下",
-                affordableHotel ? "运河文化主题酒店" : "湖滨亲子友好酒店",
+                affordableHotel ? "杭州运河黄龙璀丽酒店" : "杭州友好饭店",
                 affordableHotel
                         ? "连续入住" + (request.getDays() - 1) + "晚，选择交通便利、价格适中的住宿，把更多预算留给体验项目。"
                         : "连续入住" + (request.getDays() - 1) + "晚，放下行李后不安排远距离移动，为后续行程保留体力。",

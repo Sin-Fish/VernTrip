@@ -70,7 +70,7 @@ public class TourismProductDemoDataInitializer implements ApplicationRunner {
                 "中国杭州工艺美术博物馆",
                 "拱宸桥畔手作课堂",
                 "运河家常杭帮菜",
-                "运河文化主题酒店"
+                "杭州运河黄龙璀丽酒店"
         );
         family.changeStatus(TourismProduct.Status.PUBLISHED);
 
