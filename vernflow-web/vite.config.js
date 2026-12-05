@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      allowedHosts: [".trycloudflare.com", ".ngrok-free.app", "localhost", "127.0.0.1"],
       proxy: {
         "/api": {
           target: apiProxyTarget,
