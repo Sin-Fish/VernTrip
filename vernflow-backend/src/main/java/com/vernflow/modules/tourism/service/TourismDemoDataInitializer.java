@@ -35,7 +35,7 @@ public class TourismDemoDataInitializer implements ApplicationRunner {
             Map.entry("湖滨时令小馆", new DemoPlace("杭州酒家（延安路店）", "上城区", "延安路205号1-3层", "B023B1994H", "120.164014", "30.251744")),
             Map.entry("龙井茶园采制体验", new DemoPlace("中国茶叶博物馆（龙井馆区）", "西湖区", "满觉陇路翁家山268号", "B023B09JN4", "120.113539", "30.219662")),
             Map.entry("小河直街午后散步", new DemoPlace("小河历史文化街区", "拱墅区", "小河直街51号", "B0FFFWQ8DS", "120.135337", "30.308302")),
-            Map.entry("运河文化主题酒店", new DemoPlace("杭州运河祈利酒店", "拱墅区", "丽水路与大兜路交叉口西80米", "B0HBBO6XGX", "120.145661", "30.300005"))
+            Map.entry("运河文化主题酒店", new DemoPlace("杭州运河黄龙璀丽酒店", "拱墅区", "丽水路7号（香积寺地铁站B口步行410米）", "B0K35U6LBM", "120.145740", "30.299987"))
     );
 
     private final TourismResourceRepository tourismResourceRepository;
