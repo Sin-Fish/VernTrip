@@ -38,6 +38,17 @@ onMounted(() => {
   window.scrollTo({ top: 0, behavior: "auto" });
 });
 
+const hotelLinkCache = new Map();
+
+const CTRIP_CITY_IDS = {
+  北京: 1, 上海: 2, 天津: 3, 重庆: 4, 哈尔滨: 5, 大连: 6, 青岛: 7,
+  西安: 10, 敦煌: 11, 南京: 12, 无锡: 13, 苏州: 14, 扬州: 15, 镇江: 16,
+  杭州: 17, 西塘: 18, 舟山: 19, 淳安: 20, 千岛湖: 21, 绍兴: 22, 黄山: 23,
+  九江: 24, 厦门: 25, 武夷山: 26, 张家界: 27, 成都: 28, 深圳: 30, 珠海: 31,
+  广州: 32, 桂林: 33, 昆明: 34, 西双版纳: 35, 大理: 36, 丽江: 37, 贵阳: 38,
+  乌鲁木齐: 39, 拉萨: 41, 海口: 42, 三亚: 43, 香港: 58, 澳门: 59,
+};
+
 watch(
   () => route.query.plan,
   async (planId) => {
@@ -57,17 +68,6 @@ async function syncPlanUrl(nextPlan) {
   if (!nextPlan || String(route.query.plan ?? "") === String(nextPlan.id)) return;
   await router.replace({ name: "travel-plan", query: { plan: String(nextPlan.id) } });
 }
-
-const CTRIP_CITY_IDS = {
-  北京: 1, 上海: 2, 天津: 3, 重庆: 4, 哈尔滨: 5, 大连: 6, 青岛: 7,
-  西安: 10, 敦煌: 11, 南京: 12, 无锡: 13, 苏州: 14, 扬州: 15, 镇江: 16,
-  杭州: 17, 西塘: 18, 舟山: 19, 淳安: 20, 千岛湖: 21, 绍兴: 22, 黄山: 23,
-  九江: 24, 厦门: 25, 武夷山: 26, 张家界: 27, 成都: 28, 深圳: 30, 珠海: 31,
-  广州: 32, 桂林: 33, 昆明: 34, 西双版纳: 35, 大理: 36, 丽江: 37, 贵阳: 38,
-  乌鲁木齐: 39, 拉萨: 41, 海口: 42, 三亚: 43, 香港: 58, 澳门: 59,
-};
-
-const hotelLinkCache = new Map();
 
 function mapLink(item) {
   const lng = Number(item.longitude);
@@ -121,6 +121,7 @@ async function lookupCtripHotel(name) {
 }
 
 async function resolveHotelLinks() {
+  if (!plan.value) return;
   const items = (plan.value?.days ?? [])
     .flatMap((day) => day.items ?? [])
     .filter((item) => item.tag === "住宿");
