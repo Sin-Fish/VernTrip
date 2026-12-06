@@ -56,7 +56,7 @@ if (-not (Test-Port 18789)) {
         -RedirectStandardOutput (Join-Path $root "openclaw-gw.out.log") `
         -RedirectStandardError (Join-Path $root "openclaw-gw.err.log") `
         -WindowStyle Hidden | Out-Null
-    if (-not (Wait-Port 18789 60)) { throw "Gateway did not listen on 18789. Check openclaw-gw.err.log" }
+    if (-not (Wait-Port 18789 120)) { throw "Gateway did not listen on 18789. Check openclaw-gw.err.log" }
     Write-Output "gateway 18789 started"
 } else {
     Write-Output "gateway 18789 already running"
